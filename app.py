@@ -134,6 +134,15 @@ def index():
 def getcandidates():
     lang = int(request.args.get("lang", 1860))
     number = int(request.args.get("number", 10))
+    category = request.args.get("category")
+    if category is not None:
+        if category.startswith("Q"):
+            category = category[1:]
+        if not category.isascii() or not category.isdigit() or len(category) > 10:
+            flask.abort(400, description="Expected a lexical category such as Q1084")
+        category = int(category)
+        if not 0 < category <= 2147483647:
+            flask.abort(400, description="Invalid lexical category")
     cursor = db.connection.cursor()
     cursor.execute(
         """
@@ -145,10 +154,11 @@ def getcandidates():
             on matches.LID = lexfeatures.LID
         WHERE
             status = 0 and matches.lang = %s
+            AND (%s IS NULL OR lexfeatures.category = %s)
         ORDER BY RAND()
         LIMIT %s
         """,
-        (lang, number),
+        (lang, category, category, number),
     )
     results = cursor.fetchall()
     cursor.close()
