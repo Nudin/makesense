@@ -24,7 +24,8 @@ var main = (function () {
   var lang = 1860
   var langcode = 'en'
   var cache = {}
-  var editmode = false
+  var editing = null
+  var ready = false
   var glossLanguages = []
 
   class PotentialMatch {
@@ -197,19 +198,22 @@ var main = (function () {
     block.querySelector('.lemma').href =
       'https://www.wikidata.org/wiki/Lexeme:L' + match.lid
     if (state === 'current') {
+      document.querySelector('.descriptionblock').style.display =
+        glossLanguages.includes(langcode) ? 'block' : 'none'
       glossLanguages.forEach(function (alang) {
-        var desc = block.querySelector('#description-block-' + alang)
-        if (alang in match.gloss) {
-          desc.style.display = 'block'
-          desc.querySelector('.description').textContent = match.gloss[alang]
-          desc.querySelector('.description').href =
-    'https://www.wikidata.org/wiki/Q' + match.qid
-        } else {
-          desc.style.display = 'none'
-        }
+        const desc = document.getElementById('description-block-' + alang)
+        const include = desc.querySelector('.includeGloss')
+        const value = match.gloss[alang] || ''
+        desc.style.display = 'block'
+        include.checked = !!value.trim()
+        include.disabled = !include.checked
+        include.setAttribute('aria-label', 'Include ' + alang + ' gloss')
+        desc.querySelector('.description').textContent = value
+        desc.querySelector('.description').href = 'https://www.wikidata.org/wiki/Q' + match.qid
+        desc.querySelector('.editbtn').textContent = include.checked ? '✍' : 'Add gloss'
       })
     } else {
-      block.querySelector('.description').textContent = match.gloss[langcode]
+      block.querySelector('.description').textContent = match.gloss[langcode] || Object.values(match.gloss)[0]
       block.querySelector('.description').href =
     'https://www.wikidata.org/wiki/Q' + match.qid
     }
@@ -237,48 +241,57 @@ var main = (function () {
     * Display the uppermost potential match from the queue
     */
   var showCurrent = function () {
+    ready = false
     if (queue.length === 0) {
       document.getElementById('message').textContent = 'No more potential matches for this language.'
       document.getElementById('message').style.display = 'block'
       document.getElementById('current').style.display = 'none'
       return
     }
-    current = queue.pop()
+    const match = queue.pop()
+    current = match
     const p1 = getLabelCached(current.lexcat)
     const p2 = getLabelCached(current.genus)
     const p3 = getAdditionalGlosses(current)
     Promise.all([p1, p2].concat(p3)).then(function (results) {
+      if (current !== match) { return }
       var labels = { lexcat: results[0], genus: results[1] }
-      show('current', current, labels)
+      show('current', match, labels)
+      ready = true
     })
   }
 
   var startEditMode = function (click) {
-    if (!editmode) {
+    if (ready && !editing) {
       var block = click.srcElement.parentElement
       var desclang = block.id.slice('description-block-'.length)
-      block.querySelector('.descriptionInput').value = current.gloss[desclang]
+      block.querySelector('.descriptionInput').value = current.gloss[desclang] || ''
       block.querySelector('.description-line').style.display = 'none'
       block.querySelector('.descriptionInput').style.display = 'inline'
+      block.querySelector('.descriptionInput').focus()
       block.querySelector('.editbtn').style.display = 'none'
       block.querySelector('.commitbtn').style.display = 'inline'
       document.getElementById('editwarning').style.display = 'block'
-      editmode = true
+      editing = block
     }
   }
 
-  var leaveEditMode = function (click) {
-    if (editmode) {
-      var block = click.srcElement.parentElement
+  var leaveEditMode = function () {
+    if (editing) {
+      var block = editing
       var desclang = block.id.slice('description-block-'.length)
-      current.gloss[desclang] = block.querySelector('.descriptionInput').value
+      current.gloss[desclang] = block.querySelector('.descriptionInput').value.trim()
+      const include = block.querySelector('.includeGloss')
+      include.checked = !!current.gloss[desclang]
+      include.disabled = !include.checked
+      block.querySelector('.editbtn').textContent = include.checked ? '✍' : 'Add gloss'
       block.querySelector('.description').textContent = current.gloss[desclang]
       block.querySelector('.description-line').style.display = 'inline'
       block.querySelector('.descriptionInput').style.display = 'none'
       block.querySelector('.editbtn').style.display = 'inline'
       block.querySelector('.commitbtn').style.display = 'none'
       document.getElementById('editwarning').style.display = 'none'
-      editmode = false
+      editing = null
     }
   }
 
@@ -286,6 +299,7 @@ var main = (function () {
     * Show next potential match and refill queue if necessary
     */
   var next = function () {
+    ready = false
     // Due to the asynchronous queue refilling there might be copies of the old
     // match in the queue – therefore remove them
     queue = queue.filter(m => current.notEqual(m))
@@ -306,17 +320,15 @@ var main = (function () {
     * If success is true: the app adds the match to Wikidata
     * If success is false: never show the (wrong) match again.
     */
-  var send = function (success) {
+  var send = function (success, glosses) {
     var url = success ? './save' : './reject'
     var data = new FormData()
-    var matchToSend = current
+    var matchToSend = { ...current, gloss: glosses || {} }
     data.append('QID', matchToSend.qid)
     data.append('LID', matchToSend.lid)
     data.append('lang', matchToSend.lang)
-    glossLanguages.forEach(function (lang) {
-      if (lang in matchToSend.gloss) {
-        data.append('gloss-' + lang, matchToSend.gloss[lang])
-      }
+    Object.keys(matchToSend.gloss).forEach(function (lang) {
+      data.append('gloss-' + lang, matchToSend.gloss[lang])
     })
     return new Promise(function (resolve, reject) {
       var xhttp = new XMLHttpRequest()
@@ -337,8 +349,20 @@ var main = (function () {
     * Send match as 'correct' to the app and show next potential match
     */
   var sendAndNext = function () {
+    if (!ready) { return }
     leaveEditMode()
-    send(true).then(showLast)
+    const glosses = {}
+    glossLanguages.forEach(function (lang) {
+      const row = document.getElementById('description-block-' + lang)
+      if (row.querySelector('.includeGloss').checked && current.gloss[lang]) {
+        glosses[lang] = current.gloss[lang]
+      }
+    })
+    if (Object.keys(glosses).length === 0) {
+      window.alert('Select or enter at least one gloss.')
+      return
+    }
+    send(true, glosses).then(showLast)
     next()
   }
 
@@ -346,6 +370,7 @@ var main = (function () {
     * Skip match and show next
     */
   var skipAndNext = function () {
+    if (!ready) { return }
     leaveEditMode()
     next()
   }
@@ -354,12 +379,14 @@ var main = (function () {
     * Send match as 'wrong' to the app and show next potential match
     */
   var rejectAndNext = function () {
+    if (!ready) { return }
     leaveEditMode()
     send(false)
     next()
   }
 
   var updateLangList = function () {
+    leaveEditMode()
     const oldLangStr = glossLanguages.join(',')
     const newLangStr = window.prompt('List of languages in which you want to add glosses.\n Comma separated language codes (Example: "de,en,fr")', oldLangStr)
     if (newLangStr === null) { return }
@@ -380,6 +407,8 @@ var main = (function () {
     * Set up the game and initially fill the queue of potential matches
     */
   var init = function () {
+    ready = false
+    current = null
     queue = []
     cache = {}
     var langsel = document.getElementById('languageselector')
@@ -390,6 +419,7 @@ var main = (function () {
     }
 
     langsel.onchange = function () {
+      leaveEditMode()
       var oldlangcode = langcode
       lang = langsel.value
       langcode = langsel.options[langsel.selectedIndex].innerHTML
@@ -417,13 +447,12 @@ var main = (function () {
     })
 
     // Load and display first matches
-    load().then(function () {
-      showCurrent()
-    })
+    promise = load()
+    promise.then(showCurrent)
   }
 
   document.addEventListener('keydown', function (event) {
-    if (editmode) {
+    if (editing) {
       return
     }
     if (event.key === 'n') {
