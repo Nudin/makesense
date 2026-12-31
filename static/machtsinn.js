@@ -21,6 +21,7 @@ var main = (function () {
   var promise = null
   var current = null
   var lastMatch = null
+  const category = new URLSearchParams(window.location.search).get('category')
   var lang = 1860
   var langcode = 'en'
   var cache = {}
@@ -55,7 +56,9 @@ var main = (function () {
   var load = function () {
     return new Promise(function (resolve, reject) {
       var xhttp = new XMLHttpRequest()
-      xhttp.open('GET', './getcandidates?lang=' + lang, true)
+      const params = new URLSearchParams({ lang })
+      if (category !== null) { params.set('category', category) }
+      xhttp.open('GET', './getcandidates?' + params, true)
       xhttp.onload = function () {
         if (xhttp.status === 200) {
           var rows = JSON.parse(xhttp.response)
@@ -393,11 +396,22 @@ var main = (function () {
       var oldlangcode = langcode
       lang = langsel.value
       langcode = langsel.options[langsel.selectedIndex].innerHTML
-      history.pushState(lang, '', window.location.pathname + '?lang=' + lang)
+      const url = new URL(window.location.href)
+      url.searchParams.set('lang', lang)
+      history.pushState(lang, '', url)
       document.getElementById('description-block-' + oldlangcode).id = 'description-block-' + langcode
       document.querySelectorAll('.additionaldesc').forEach(x => x.remove())
       glossLanguages = []
       init()
+    }
+
+    const categoryId = category && Number(category.replace(/^Q/, ''))
+    if (category !== null && (!/^Q?[0-9]{1,10}$/.test(category) ||
+      !categoryId || categoryId > 2147483647)) {
+      document.getElementById('message').textContent = 'Invalid category. Try category=Q1084 for nouns.'
+      document.getElementById('message').style.display = 'block'
+      document.getElementById('current').style.display = 'none'
+      return
     }
 
     document.getElementById('addLang').onclick = updateLangList

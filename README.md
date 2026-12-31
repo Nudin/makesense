@@ -27,6 +27,10 @@ After logging in, use the buttons *Save* or *Reject match* to decide if an item
 really corresponds to a sense for the lexeme or not. Edits to Wikidata will be
 made in your name. If you are unsure if it is a good match, click *Next*.
 
+To limit matches to one lexical category, append its Wikidata ID to the URL.
+For example, use `?category=Q1084` for nouns or `?lang=1860&category=Q24905`
+for English verbs. Remove the category parameter to see all categories again.
+
 ## Statisics of usage
 You can finde usage statistics here:
 https://tools.wmflabs.org/machtsinn/statistics
